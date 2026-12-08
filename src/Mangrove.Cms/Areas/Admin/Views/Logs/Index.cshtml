@@ -1,0 +1,68 @@
+@using Mangrove.Cms.Areas.Admin.Controllers
+@model PagedResult<ActivityLog>
+@{
+    ViewData["Title"] = "Logs";
+    var f = (ActivityFilter)ViewBag.Filter;
+    var categories = (List<string>)ViewBag.Categories;
+    var failed = (int)ViewBag.FailedLogins24h;
+    var totalPages = (int)Math.Ceiling(Model.Total / (double)Model.PageSize);
+    Func<int, string> pageUrl = n => "/admin/logs" + f.QueryString(n);
+}
+<div class="page-head">
+    <h1>Logs</h1>
+    <div class="head-actions"><a class="btn" href="/admin/logs/export@(f.QueryString())">Export CSV</a></div>
+</div>
+<partial name="_Tabs" model="@("activity")" />
+
+@if (failed > 0)
+{
+    <p class="logs-note @(failed >= 10 ? "danger" : null)">
+        @failed failed sign-in @(failed == 1 ? "attempt" : "attempts") in the last 24 hours.
+        <a href="/admin/logs?category=auth&amp;level=Warning">Show them</a>
+    </p>
+}
+
+<form method="get" action="/admin/logs" class="logs-filter">
+    <label>Category
+        <select name="category">
+            <option value="">All</option>
+            @foreach (var c in categories) { <option value="@c" selected="@(c == f.Category)">@c</option> }
+        </select>
+    </label>
+    <label>Level
+        <select name="level">
+            <option value="">Any</option>
+            <option value="Warning" selected="@(f.Level == ActivityLevel.Warning)">Warning and up</option>
+            <option value="Danger" selected="@(f.Level == ActivityLevel.Danger)">Danger only</option>
+        </select>
+    </label>
+    <label>From <input type="date" name="from" value="@f.From?.ToString("yyyy-MM-dd")" /></label>
+    <label>To <input type="date" name="to" value="@f.To?.ToString("yyyy-MM-dd")" /></label>
+    <label class="grow">Search <input type="search" name="q" value="@f.Q" placeholder="User, title, IP, details" /></label>
+    <div class="logs-filter-actions">
+        <button class="btn primary">Filter</button>
+        @if (f.QueryString() != "") { <a class="btn quiet" href="/admin/logs">Clear</a> }
+    </div>
+</form>
+
+<p class="small muted">@Model.Total.ToString("N0") @(Model.Total == 1 ? "entry" : "entries"). Times are UTC.</p>
+<div class="table-wrap">
+<table class="table logs-table">
+    <thead><tr><th>When</th><th>Action</th><th>User</th><th>Target</th><th>Details</th><th>IP</th></tr></thead>
+    <tbody>
+        @if (Model.Items.Count == 0) { <tr class="empty"><td colspan="6">Nothing logged that matches.</td></tr> }
+        @foreach (var a in Model.Items)
+        {
+            <tr class="lvl-@a.Level.ToString().ToLowerInvariant()">
+                <td class="when" title="@a.At.ToString("yyyy-MM-dd HH:mm:ss") UTC">@a.At.ToString("yyyy-MM-dd HH:mm:ss")<div class="small">@Fmt.Ago(a.At)</div></td>
+                <td><span class="log-action lvl-@a.Level.ToString().ToLowerInvariant()">@a.Action</span></td>
+                <td>@(a.UserName ?? "anonymous")</td>
+                <td class="log-target">@a.Target</td>
+                <td class="log-details">@a.Details</td>
+                <td class="when" title="@a.UserAgent">@a.Ip</td>
+            </tr>
+        }
+    </tbody>
+</table>
+</div>
+<partial name="_Pager" model="@((Model.Page, totalPages, pageUrl))" />

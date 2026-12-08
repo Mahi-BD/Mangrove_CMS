@@ -52,6 +52,8 @@ public class MediaController : AdminController
             if (media != null) saved.Add(media);
             else errors.Add($"{f.FileName}: {error}");
         }
+        foreach (var m in saved) await Activity.InfoAsync("media.upload", m.FileName, $"{m.ContentType}, {Fmt.Size(m.SizeBytes)} → {m.Url}");
+        if (errors.Count > 0) await Activity.WarningAsync("media.rejected", string.Join(", ", files.Select(f => f.FileName)), string.Join(" ", errors));
 
         if (json)
             return Json(new { files = saved.Select(m => new { m.Id, m.FileName, m.Url, m.IsImage }), errors });
@@ -84,6 +86,7 @@ public class MediaController : AdminController
         _media.DeleteFile(m);
         _db.Media.Remove(m);
         await _db.SaveChangesAsync();
+        await Activity.WarningAsync("media.delete", m.FileName, m.Url);
         Flash($"Deleted {m.FileName}.");
         return RedirectToAction(nameof(Index));
     }

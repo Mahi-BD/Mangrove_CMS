@@ -266,3 +266,47 @@ public class Setting
     public string Key { get; set; } = "";
     public string? Value { get; set; }
 }
+
+public enum ActivityLevel
+{
+    Info = 0,
+    Warning = 1,
+    Danger = 2
+}
+
+/// <summary>Audit trail: who did what, when and from where. Written by ActivityLogService.</summary>
+public class ActivityLog
+{
+    public long Id { get; set; }
+
+    public DateTime At { get; set; } = DateTime.UtcNow;
+
+    public ActivityLevel Level { get; set; } = ActivityLevel.Info;
+
+    /// <summary>Dotted action name, e.g. auth.login, post.publish, user.role. The part before the dot is the category.</summary>
+    [Required, MaxLength(60)]
+    public string Action { get; set; } = "";
+
+    [Required, MaxLength(30)]
+    public string Category { get; set; } = "";
+
+    /// <summary>Null for anonymous visitors (failed logins, registrations).</summary>
+    public int? UserId { get; set; }
+
+    /// <summary>Kept as text so the entry still reads correctly after the user is renamed or deleted.</summary>
+    [MaxLength(120)]
+    public string? UserName { get; set; }
+
+    /// <summary>What was acted on, e.g. a post title or a username.</summary>
+    [MaxLength(300)]
+    public string? Target { get; set; }
+
+    [MaxLength(2000)]
+    public string? Details { get; set; }
+
+    [MaxLength(64)]
+    public string? Ip { get; set; }
+
+    [MaxLength(300)]
+    public string? UserAgent { get; set; }
+}

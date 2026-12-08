@@ -54,6 +54,8 @@ public class SetupController : Controller
             [SettingKeys.Installed] = "true",
         });
 
+        await HttpContext.RequestServices.GetRequiredService<ActivityLogService>()
+            .LogAsync("setup.install", form.SiteTitle.Trim(), $"First administrator {admin.UserName} created.", ActivityLevel.Info, admin);
         await AuthService.SignInAsync(HttpContext, admin, remember: true);
         return Redirect("/admin");
     }

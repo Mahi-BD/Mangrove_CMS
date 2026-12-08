@@ -152,6 +152,8 @@ public class PostsController : AdminController
             return View("Edit", form);
         }
 
+        var wasNew = post == null;
+        var oldStatus = post?.Status;
         var now = DateTime.UtcNow;
         await using var tx = await _db.Database.BeginTransactionAsync();
         if (post == null)
@@ -217,6 +219,14 @@ public class PostsController : AdminController
         }
         await tx.CommitAsync();
 
+        var what = post.Type.ToString().ToLowerInvariant();
+        var verb = wasNew ? "create"
+            : post.Status != oldStatus && post.Status is PostStatus.Published or PostStatus.Scheduled ? (post.Status == PostStatus.Published ? "publish" : "schedule")
+            : oldStatus is PostStatus.Published && post.Status == PostStatus.Draft ? "unpublish"
+            : "update";
+        await Activity.InfoAsync($"{what}.{verb}", post.Title,
+            $"{post.Type} #{post.Id} ({post.Kind}) status {(oldStatus.HasValue && oldStatus != post.Status ? $"{oldStatus} → " : "")}{post.Status}, /{post.Slug}");
+
         Flash(post.Status switch
         {
             PostStatus.Published => $"{post.Type} published.",
@@ -262,9 +272,11 @@ public class PostsController : AdminController
         var post = await _db.Posts.FirstOrDefaultAsync(p => p.Uid == id);
         if (post == null) return NotFound();
         if (!CanEdit(post)) return Forbid();
+        var before = post.Status;
         post.Status = PostStatus.Trash;
         post.UpdatedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync();
+        await Activity.WarningAsync($"{post.Type.ToString().ToLowerInvariant()}.trash", post.Title, $"{post.Type} #{post.Id} moved to trash (was {before}).");
         Flash($"“{post.Title}” moved to the trash.");
         return RedirectToAction(nameof(Index), new { type = post.Type });
     }
@@ -277,6 +289,7 @@ public class PostsController : AdminController
         if (!CanEdit(post)) return Forbid();
         post.Status = PostStatus.Draft;
         await _db.SaveChangesAsync();
+        await Activity.InfoAsync($"{post.Type.ToString().ToLowerInvariant()}.restore", post.Title, $"{post.Type} #{post.Id} restored as draft.");
         Flash($"“{post.Title}” restored as a draft.");
         return RedirectToAction(nameof(Index), new { type = post.Type, status = PostStatus.Trash });
     }
@@ -294,6 +307,7 @@ public class PostsController : AdminController
         }
         _db.Posts.Remove(post);
         await _db.SaveChangesAsync();
+        await Activity.DangerAsync($"{post.Type.ToString().ToLowerInvariant()}.delete", post.Title, $"{post.Type} #{post.Id} /{post.Slug} deleted permanently.");
         Flash("Deleted permanently.");
         return RedirectToAction(nameof(Index), new { type = post.Type, status = PostStatus.Trash });
     }

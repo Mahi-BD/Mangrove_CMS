@@ -18,6 +18,9 @@ public abstract class AdminController : Controller
     }
 
     protected int CurrentUserId => User.UserId() ?? 0;
+
+    /// <summary>Audit trail (Admin › Logs).</summary>
+    protected ActivityLogService Activity => HttpContext.RequestServices.GetRequiredService<ActivityLogService>();
 }
 
 public class DashboardController : AdminController

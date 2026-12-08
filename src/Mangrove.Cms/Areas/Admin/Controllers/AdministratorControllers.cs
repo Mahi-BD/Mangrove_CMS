@@ -71,6 +71,15 @@ public class UsersController : AdminController
         if (!ModelState.IsValid) return View("Edit", form);
 
         var roleChanged = user.Role != form.Role || user.IsActive != form.IsActive;
+        var changes = new List<string>();
+        if (form.Id != 0)
+        {
+            if (user.Role != form.Role) changes.Add($"role {user.Role} → {form.Role}");
+            if (user.IsActive != form.IsActive) changes.Add(form.IsActive ? "enabled" : "disabled");
+            if (!string.Equals(user.Email, form.Email.Trim(), StringComparison.OrdinalIgnoreCase)) changes.Add("email changed");
+            if (user.UserName != form.UserName.Trim()) changes.Add($"renamed from {user.UserName}");
+        }
+        if (!string.IsNullOrEmpty(form.Password)) changes.Add("password reset");
         user.UserName = form.UserName.Trim();
         user.Email = form.Email.Trim();
         user.DisplayName = string.IsNullOrWhiteSpace(form.DisplayName) ? user.UserName : form.DisplayName.Trim();
@@ -81,6 +90,12 @@ public class UsersController : AdminController
 
         if (form.Id == 0) _db.Users.Add(user);
         await _db.SaveChangesAsync();
+        if (form.Id == 0)
+            await Activity.WarningAsync("user.create", user.UserName, $"Created as {user.Role} ({user.Email}).");
+        else
+            await Activity.LogAsync(roleChanged || changes.Contains("password reset") ? "user.security" : "user.update", user.UserName,
+                changes.Count > 0 ? string.Join("; ", changes) + "." : "Details updated.",
+                roleChanged || changes.Contains("password reset") ? ActivityLevel.Warning : ActivityLevel.Info);
         Flash(form.Id == 0 ? $"User {user.UserName} created." : "User saved.");
         return RedirectToAction(nameof(Index));
     }
@@ -107,6 +122,7 @@ public class UsersController : AdminController
         await _db.Comments.Where(c => c.UserId == userId).ExecuteUpdateAsync(s => s.SetProperty(c => c.UserId, (int?)null));
         _db.Users.Remove(user);
         await _db.SaveChangesAsync();
+        await Activity.DangerAsync("user.delete", user.UserName, $"Deleted {user.Role} {user.Email}; content moved to the deleting admin.");
         Flash($"Deleted {user.UserName}. Their posts now belong to you.");
         return RedirectToAction(nameof(Index));
     }
@@ -162,6 +178,8 @@ public class SettingsController : AdminController
             [SettingKeys.CommentModeration] = form.CommentModeration ? "true" : "false",
             [SettingKeys.AllowRegistration] = form.AllowRegistration ? "true" : "false",
         });
+        await Activity.WarningAsync("settings.update", form.SiteTitle.Trim(),
+            $"Registration {(form.AllowRegistration ? "on" : "off")}, comments {(form.CommentsEnabled ? "on" : "off")}, moderation {(form.CommentModeration ? "on" : "off")}, home page #{form.HomePageId?.ToString() ?? "latest posts"}.");
         Flash("Settings saved.");
         return RedirectToAction(nameof(Index));
     }
@@ -198,6 +216,7 @@ public class ThemesController : AdminController
             return RedirectToAction(nameof(Index));
         }
         await _settings.SetAsync(SettingKeys.Theme, folder);
+        await Activity.WarningAsync("theme.activate", folder);
         Flash($"Theme “{folder}” activated.");
         return RedirectToAction(nameof(Index));
     }

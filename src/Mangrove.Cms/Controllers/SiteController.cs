@@ -346,6 +346,7 @@ public class SiteController : Controller
 
     [Route("/error/{code:int?}")]
     [ApiExplorerSettings(IgnoreApi = true)]
+    [IgnoreAntiforgeryToken] // re-executed for failed POSTs too (e.g. 429); must not turn them into 400
     public IActionResult Error(int? code)
     {
         if (code == 404) return NotFoundPage();

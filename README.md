@@ -22,7 +22,8 @@ It's a single, self-contained app: no database server to install, no Node build 
 | **Themes** | Razor themes with fallback: a theme overrides only the views it needs. Ships with *Mangrove* (magazine layout, Literata) and *Minimal* (single column) |
 | **Menus** | WordPress-style menu builder for the main and footer menus: add pages, posts, categories, tags or custom links, drag to reorder and drop into another item to nest (SortableJS, three levels, shown as dropdowns), keyboard move buttons; links follow pages when their address changes |
 | **SEO** | Clean `/slug` URLs (Unicode-friendly, e.g. Bangla), RSS feed (`/feed`), `sitemap.xml`, `robots.txt`, canonical and Open Graph tags |
-| **Security** | PBKDF2 password hashing, antiforgery on every POST, sanitized HTML output, login rate limiting, and sessions revoked on password or role change |
+| **Security** | PBKDF2 password hashing, JWT (HS256) session cookie (HttpOnly), antiforgery on every POST, sanitized HTML output, login rate limiting, and sessions revoked on password or role change |
+| **Logs** | *Activity* log (sign-ins, failed sign-ins, rate-limit blocks, user/role changes, publishing, deletes, uploads, settings) with filters and CSV export, and a *System* log viewer for the daily rolling log files (Admin › Logs, administrators only) |
 | **Setup** | First-run wizard creates the admin account and optional sample content |
 
 ## Design
@@ -60,11 +61,31 @@ locations, and keep them when you upgrade:**
 
 | Path | Contents |
 |---|---|
-| `App_Data/` | `mangrove.db` (all content and settings) and `keys/` (login cookie keys) |
+| `App_Data/` | `mangrove.db` (all content, settings and the activity log), `jwt-signing.key` (signs login tokens), `keys/` (antiforgery keys) and `logs/` (system log files) |
 | `wwwroot/uploads/` | Uploaded media |
 
 The data folder can be moved with the `Mangrove__DataDirectory` environment variable (or `Mangrove:DataDirectory`
 in `appsettings.json`). Database migrations apply automatically on start.
+
+### Sessions (JWT)
+
+Signing in sets the `mangrove.session` cookie (HttpOnly, SameSite=Lax), which holds a JWT signed with HS256.
+The token is signed, not encrypted: it carries the user id, name, email, role and a security stamp, never a password.
+It lasts 14 days with sliding renewal, and every 5 minutes it is checked against the database, so a password change,
+role change, deactivation or deletion signs the user out. The key is created at first start in `App_Data/jwt-signing.key`;
+to share it across several servers set `Mangrove__Jwt__SigningKey` to a base64 key of at least 32 bytes
+(`openssl rand -base64 64`). Changing or deleting the key signs everybody out.
+
+### Logs
+
+| Setting | Default | |
+|---|---|---|
+| `Mangrove:Logging:FileRetainDays` | `30` | Daily files `App_Data/logs/mangrove-YYYYMMDD.log` (rolls over at 50 MB too) |
+| `Mangrove:Logging:ActivityRetainDays` | `365` | Activity entries older than this are deleted daily; `0` keeps them forever |
+| `Serilog:MinimumLevel` | Information | Standard [Serilog configuration](https://github.com/serilog/serilog-settings-configuration), e.g. `"Override": { "Mangrove": "Debug" }` |
+
+Every request is logged as one line (method, path, status, time, user, IP); static files are not.
+The same output goes to the console, so `journalctl -u <service>` and `docker logs` show it too.
 
 ## Roles
 
@@ -118,7 +139,7 @@ src/Mangrove.Cms/
 
 ## Third-party
 
-Bundled locally (no CDN): [SortableJS](https://sortablejs.github.io/Sortable/) 1.15.7 for the menu builder (MIT, `wwwroot/lib/sortablejs`), Literata and Schibsted Grotesk fonts (SIL OFL, `wwwroot/fonts`). NuGet: Markdig, HtmlSanitizer, ExcelDataReader (all MIT).
+Bundled locally (no CDN): [SortableJS](https://sortablejs.github.io/Sortable/) 1.15.7 for the menu builder (MIT, `wwwroot/lib/sortablejs`), Literata and Schibsted Grotesk fonts (SIL OFL, `wwwroot/fonts`). NuGet: Markdig, HtmlSanitizer, ExcelDataReader, Microsoft.IdentityModel.JsonWebTokens (all MIT), Serilog (Apache-2.0).
 
 ## Contributing
 

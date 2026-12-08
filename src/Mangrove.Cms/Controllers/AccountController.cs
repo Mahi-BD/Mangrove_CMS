@@ -18,9 +18,12 @@ public class AccountController : Controller
     private readonly AuthService _auth;
     private readonly SettingsService _settings;
     private readonly IPasswordHasher<User> _hasher;
+    private readonly ActivityLogService _activity;
 
-    public AccountController(CmsDbContext db, AuthService auth, SettingsService settings, IPasswordHasher<User> hasher)
+    public AccountController(CmsDbContext db, AuthService auth, SettingsService settings, IPasswordHasher<User> hasher,
+        ActivityLogService activity)
     {
+        _activity = activity;
         _db = db;
         _auth = auth;
         _settings = settings;
@@ -38,11 +41,13 @@ public class AccountController : Controller
         var user = await _auth.ValidateAsync(form.Login, form.Password);
         if (user == null)
         {
+            await _activity.WarningAsync("auth.failed", form.Login, "Wrong username/email or password, or the account is disabled.");
             ModelState.AddModelError("", "Wrong username/email or password.");
             return View(form);
         }
 
         await AuthService.SignInAsync(HttpContext, user, form.RememberMe);
+        await _activity.LogAsync("auth.login", user.UserName, form.RememberMe ? "Signed in (remember me)." : "Signed in.", ActivityLevel.Info, user);
         if (!string.IsNullOrEmpty(form.ReturnUrl) && Url.IsLocalUrl(form.ReturnUrl)) return LocalRedirect(form.ReturnUrl);
         return user.Role >= UserRole.Author ? Redirect("/admin") : Redirect("/account/profile");
     }
@@ -50,6 +55,7 @@ public class AccountController : Controller
     [HttpPost("logout")]
     public async Task<IActionResult> Logout()
     {
+        if (User.Identity?.IsAuthenticated == true) await _activity.InfoAsync("auth.logout", User.Identity.Name, "Signed out.");
         await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
         return Redirect("/");
     }
@@ -76,6 +82,7 @@ public class AccountController : Controller
         _db.Users.Add(user);
         await _db.SaveChangesAsync();
 
+        await _activity.LogAsync("user.register", user.UserName, $"Registered as {user.Role} ({user.Email}).", ActivityLevel.Info, user);
         await AuthService.SignInAsync(HttpContext, user, remember: false);
         return Redirect("/account/profile");
     }
@@ -106,11 +113,14 @@ public class AccountController : Controller
 
         if (!ModelState.IsValid) return View(form);
 
+        var emailChanged = !string.Equals(user.Email, form.Email.Trim(), StringComparison.OrdinalIgnoreCase);
         user.DisplayName = form.DisplayName?.Trim() ?? "";
         user.Email = form.Email.Trim();
         user.Bio = form.Bio;
         if (changingPassword) _auth.SetPassword(user, form.NewPassword!);
         await _db.SaveChangesAsync();
+        if (changingPassword) await _activity.WarningAsync("auth.password", user.UserName, "Changed own password; other sessions signed out.");
+        await _activity.InfoAsync("user.profile", user.UserName, emailChanged ? "Updated own profile (email changed)." : "Updated own profile.");
 
         // Re-issue the cookie so the new security stamp/display name apply immediately.
         await AuthService.SignInAsync(HttpContext, user, remember: true);

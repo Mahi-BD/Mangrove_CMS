@@ -581,3 +581,32 @@ tr:hover .row-actions, tr:focus-within .row-actions { visibility: visible; }
     .mb-fields { grid-template-columns: 1fr; }
     .mb-type { display: none; }
 }
+
+/* ---- Logs ---------------------------------------------------------------- */
+.logs-tabs { margin-bottom: 1rem; }
+.logs-note { padding: .6rem .85rem; border-radius: var(--r-sm); background: var(--tannin-soft); color: var(--text); margin: 0 0 1rem; }
+.logs-note.danger { background: var(--danger-soft); }
+.logs-filter { display: flex; flex-wrap: wrap; gap: .6rem .9rem; align-items: flex-end; margin-bottom: .9rem; }
+.logs-filter label { display: flex; flex-direction: column; gap: .25rem; font-size: .84rem; color: var(--muted); font-weight: 500; }
+.logs-filter label.grow { flex: 1 1 220px; }
+.logs-filter select, .logs-filter input { height: 36px; }
+.logs-filter-actions { display: flex; gap: .4rem; }
+.logs-table td { vertical-align: top; }
+.logs-table .log-details { color: var(--muted); font-size: .88rem; max-width: 34rem; overflow-wrap: anywhere; }
+.logs-table .log-target { overflow-wrap: anywhere; max-width: 16rem; }
+.log-action { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .82rem; white-space: nowrap; }
+.log-action::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: .4rem; background: var(--ok); vertical-align: 1px; }
+.log-action.lvl-warning::before { background: var(--tannin); }
+.log-action.lvl-danger::before { background: var(--danger); }
+.logs-table tr.lvl-danger { background: var(--danger-soft); }
+.syslog { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); overflow: hidden; }
+.syslog-row { display: grid; grid-template-columns: max-content 3.2rem 1fr; gap: .2rem .75rem; padding: .4rem .8rem; border-top: 1px solid var(--line); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .8rem; }
+.syslog-row:first-child { border-top: 0; }
+.syslog-row pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; color: var(--text); }
+.syslog-time { color: var(--muted); white-space: nowrap; }
+.syslog-level { font-weight: 600; color: var(--muted); }
+.syslog-row.sev-1 { background: var(--tannin-soft); }
+.syslog-row.sev-1 .syslog-level { color: var(--tannin); }
+.syslog-row.sev-2 { background: var(--danger-soft); }
+.syslog-row.sev-2 .syslog-level { color: var(--danger); }
+@media (max-width: 700px) { .syslog-row { grid-template-columns: 1fr; } }

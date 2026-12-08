@@ -50,6 +50,7 @@ public class TermsController : AdminController
         term.Description = description?.Trim();
         term.ParentId = term.Type == TermType.Category && parentId is > 0 && parentId != term.Id ? parentId : null;
         await _db.SaveChangesAsync();
+        await Activity.InfoAsync($"{term.Type.ToString().ToLowerInvariant()}.{(isNew ? "create" : "update")}", term.Name, $"/{term.Slug}");
 
         Flash(isNew ? $"Added “{term.Name}”." : "Saved.");
         return RedirectToAction(nameof(Index), new { type = term.Type });
@@ -67,6 +68,7 @@ public class TermsController : AdminController
         }
         _db.Terms.Remove(term);
         await _db.SaveChangesAsync();
+        await Activity.WarningAsync($"{term.Type.ToString().ToLowerInvariant()}.delete", term.Name, $"/{term.Slug}");
         Flash($"Deleted “{term.Name}”.");
         return RedirectToAction(nameof(Index), new { type = term.Type });
     }
@@ -99,8 +101,10 @@ public class CommentsController : AdminController
     {
         var c = await _db.Comments.FirstOrDefaultAsync(x => x.Uid == id);
         if (c == null) return NotFound();
+        var before = c.Status;
         c.Status = status;
         await _db.SaveChangesAsync();
+        await Activity.InfoAsync("comment.status", c.AuthorName, $"Comment #{c.Id} on post #{c.PostId}: {before} → {status}.");
         Flash(status switch
         {
             CommentStatus.Approved => "Comment approved.",
@@ -119,6 +123,7 @@ public class CommentsController : AdminController
         if (c == null) return NotFound();
         _db.Comments.Remove(c);
         await _db.SaveChangesAsync();
+        await Activity.WarningAsync("comment.delete", c.AuthorName, $"Comment #{c.Id} on post #{c.PostId} deleted permanently.");
         Flash("Comment deleted permanently.");
         return RedirectToAction(nameof(Index), new { status = from });
     }
@@ -161,6 +166,7 @@ public class MenusController : AdminController
     {
         var error = await _menus.SaveAsync(model);
         if (error != null) return BadRequest(new { error });
+        await Activity.InfoAsync("menu.save", model.Location, $"{model.Items.Count} item(s).");
         return Json(new { ok = true, items = await _menus.EditListAsync(model.Location) });
     }
 }

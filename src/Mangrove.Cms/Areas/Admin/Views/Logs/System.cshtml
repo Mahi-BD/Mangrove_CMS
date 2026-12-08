@@ -1,0 +1,60 @@
+@using Mangrove.Cms.Areas.Admin.Controllers
+@model List<SystemLogEntry>
+@{
+    ViewData["Title"] = "System log";
+    var files = (List<FileInfo>)ViewBag.Files;
+    var selected = ViewBag.Selected as string;
+    var level = ViewBag.Level as string;
+    var q = ViewBag.Q as string;
+    var truncated = (bool)ViewBag.Truncated;
+}
+<div class="page-head">
+    <h1>Logs</h1>
+    @if (selected != null)
+    {
+        <div class="head-actions"><a class="btn" href="/admin/logs/download?file=@Uri.EscapeDataString(selected)">Download @selected</a></div>
+    }
+</div>
+<partial name="_Tabs" model="@("system")" />
+
+@if (files.Count == 0)
+{
+    <p class="muted">No log files yet. They are written to App_Data/logs, one per day.</p>
+}
+else
+{
+    <form method="get" action="/admin/logs/system" class="logs-filter">
+        <label>File
+            <select name="file">
+                @foreach (var fi in files)
+                {
+                    <option value="@fi.Name" selected="@(fi.Name == selected)">@fi.Name (@Fmt.Size(fi.Length))</option>
+                }
+            </select>
+        </label>
+        <label>Level
+            <select name="level">
+                <option value="">Everything</option>
+                <option value="warning" selected="@(level == "warning")">Warnings and errors</option>
+                <option value="error" selected="@(level == "error")">Errors only</option>
+            </select>
+        </label>
+        <label class="grow">Search <input type="search" name="q" value="@q" placeholder="Text in the message or stack trace" /></label>
+        <div class="logs-filter-actions"><button class="btn primary">Show</button></div>
+    </form>
+
+    <p class="small muted">
+        Newest first. @Model.Count.ToString("N0") @(Model.Count == 1 ? "entry" : "entries")@(truncated ? ", showing the most recent part of the file only; download it for everything" : "").
+    </p>
+    <div class="syslog">
+        @if (Model.Count == 0) { <p class="muted">Nothing matches.</p> }
+        @foreach (var e in Model)
+        {
+            <div class="syslog-row sev-@e.Severity">
+                <span class="syslog-time">@e.Time</span>
+                <span class="syslog-level">@e.Level</span>
+                <pre>@e.Text</pre>
+            </div>
+        }
+    </div>
+}

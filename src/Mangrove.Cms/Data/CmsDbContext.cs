@@ -19,6 +19,7 @@ public class CmsDbContext : DbContext
     public DbSet<TableRow> TableRows => Set<TableRow>();
     public DbSet<Notice> Notices => Set<Notice>();
     public DbSet<NoticeAttachment> NoticeAttachments => Set<NoticeAttachment>();
+    public DbSet<ActivityLog> ActivityLogs => Set<ActivityLog>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -58,6 +59,13 @@ public class CmsDbContext : DbContext
         });
 
         b.Entity<MenuItem>(e => e.HasIndex(x => new { x.Location, x.SortOrder }));
+
+        b.Entity<ActivityLog>(e =>
+        {
+            e.HasIndex(x => x.At);
+            e.HasIndex(x => new { x.Category, x.At });
+            e.HasIndex(x => new { x.UserId, x.At });
+        });
 
         // Table pages and notice boards belong to a page and go when it is deleted.
         b.Entity<TableColumn>(e =>

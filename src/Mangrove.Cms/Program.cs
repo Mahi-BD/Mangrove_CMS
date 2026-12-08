@@ -8,6 +8,9 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Razor;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
+using Serilog;
+using Serilog.Events;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -23,6 +26,28 @@ var connectionString = builder.Configuration.GetConnectionString("Default");
 if (string.IsNullOrWhiteSpace(connectionString))
     connectionString = $"Data Source={Path.Combine(dataDir, "mangrove.db")};Cache=Shared";
 
+// ---- Logging ---------------------------------------------------------------
+// System log: console (journald / docker logs) + one rolling file per day in App_Data/logs.
+// Levels can be tuned in appsettings "Serilog:MinimumLevel"; retention via Mangrove:Logging:FileRetainDays.
+var logDir = Path.Combine(dataDir, "logs");
+Directory.CreateDirectory(logDir);
+builder.Host.UseSerilog((ctx, services, lc) => lc
+    .MinimumLevel.Information()
+    .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
+    .MinimumLevel.Override("Microsoft.EntityFrameworkCore", LogEventLevel.Warning)
+    .MinimumLevel.Override("Microsoft.EntityFrameworkCore.Migrations", LogEventLevel.Information)
+    .MinimumLevel.Override("Microsoft.Hosting.Lifetime", LogEventLevel.Information)
+    .ReadFrom.Configuration(ctx.Configuration)
+    .Enrich.FromLogContext()
+    .WriteTo.Console(outputTemplate: "[{Level:u3}] {SourceContext}: {Message:lj}{NewLine}{Exception}")
+    .WriteTo.File(Path.Combine(logDir, "mangrove-.log"),
+        rollingInterval: RollingInterval.Day,
+        retainedFileCountLimit: Math.Max(1, ctx.Configuration.GetValue("Mangrove:Logging:FileRetainDays", 30)),
+        fileSizeLimitBytes: 50L * 1024 * 1024,
+        rollOnFileSizeLimit: true,
+        shared: true,
+        outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {SourceContext} {Message:lj}{NewLine}{Exception}"));
+
 builder.Services.AddDbContext<CmsDbContext>(o => o.UseSqlite(connectionString));
 
 // Persist the Data Protection key ring so logins and antiforgery tokens survive restarts.
@@ -31,6 +56,11 @@ builder.Services.AddDataProtection()
     .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataDir, "keys")));
 
 // ---- Auth ----------------------------------------------------------------
+// The sign-in cookie holds a signed JWT (HS256), see Services/JwtTicketFormat.cs.
+builder.Services.AddSingleton(JwtSigningKey.Load(builder.Configuration, dataDir));
+builder.Services.AddSingleton<JwtTicketFormat>();
+builder.Services.AddOptions<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme)
+    .Configure<JwtTicketFormat>((o, format) => o.TicketDataFormat = format);
 builder.Services.AddScoped<StampValidatingCookieEvents>();
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(o =>
@@ -38,7 +68,7 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         o.LoginPath = "/account/login";
         o.LogoutPath = "/account/logout";
         o.AccessDeniedPath = "/account/denied";
-        o.Cookie.Name = "mangrove.auth";
+        o.Cookie.Name = "mangrove.session";
         o.Cookie.HttpOnly = true;
         o.Cookie.SameSite = SameSiteMode.Lax;
         o.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
@@ -60,6 +90,17 @@ builder.Services.AddAuthorization(o =>
 builder.Services.AddRateLimiter(o =>
 {
     o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    o.OnRejected = async (ctx, _) =>
+    {
+        // One audit entry per IP per minute, so a flood can't flood the activity log as well.
+        var http = ctx.HttpContext;
+        var cache = http.RequestServices.GetRequiredService<IMemoryCache>();
+        var key = "ratelimit-logged:" + http.Connection.RemoteIpAddress;
+        if (cache.TryGetValue(key, out object? _logged)) return;
+        cache.Set(key, true, TimeSpan.FromMinutes(1));
+        await http.RequestServices.GetRequiredService<ActivityLogService>()
+            .WarningAsync("security.ratelimit", http.Request.Path, "Too many requests; blocked for a minute (further hits this minute are not listed).");
+    };
     o.AddPolicy("forms", http => RateLimitPartition.GetFixedWindowLimiter(
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
@@ -67,6 +108,10 @@ builder.Services.AddRateLimiter(o =>
 
 // ---- App services ---------------------------------------------------------
 builder.Services.AddMemoryCache();
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<ActivityLogService>();
+builder.Services.AddSingleton(new LogDirectory(logDir));
+builder.Services.AddHostedService<ActivityLogCleanup>();
 builder.Services.AddSingleton<IPasswordHasher<User>, PasswordHasher<User>>();
 builder.Services.AddSingleton<ContentRenderer>();
 builder.Services.AddSingleton<ThemeService>();
@@ -131,6 +176,25 @@ app.Use(async (ctx, next) =>
 
 app.UseStaticFiles();
 
+// One line per request in the system log (static files are served above and not logged).
+app.UseSerilogRequestLogging(o =>
+{
+    o.MessageTemplate = "HTTP {RequestMethod} {RequestPath} → {StatusCode} in {Elapsed:0} ms ({User}, {ClientIp})";
+    o.GetLevel = (http, _, ex) =>
+        // The error page re-runs the pipeline for a request that was already logged; skip the duplicate.
+        http.Features.Get<Microsoft.AspNetCore.Diagnostics.IStatusCodeReExecuteFeature>() != null
+            || http.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>() != null ? LogEventLevel.Verbose
+        : ex != null || http.Response.StatusCode >= 500 ? LogEventLevel.Error
+        : http.Response.StatusCode is 401 or 403 or 429 ? LogEventLevel.Warning
+        : LogEventLevel.Information;
+    o.EnrichDiagnosticContext = (diag, http) =>
+    {
+        diag.Set("User", http.User.Identity?.IsAuthenticated == true ? http.User.Identity.Name ?? "?" : "anonymous");
+        diag.Set("ClientIp", http.Connection.RemoteIpAddress?.ToString() ?? "?");
+        diag.Set("UserAgent", http.Request.Headers.UserAgent.ToString());
+    };
+});
+
 app.UseRouting();
 app.UseRateLimiter();
 app.UseAuthentication();
@@ -164,6 +228,18 @@ app.Use(async (ctx, next) =>
 app.MapAreaControllerRoute("admin", "Admin", "admin/{controller=Dashboard}/{action=Index}/{id?}");
 app.MapControllers(); // attribute-routed public site, account and setup
 
-app.Run();
+try
+{
+    app.Run();
+}
+catch (Exception ex) when (ex is not HostAbortedException)
+{
+    Log.Fatal(ex, "Mangrove CMS stopped unexpectedly");
+    throw;
+}
+finally
+{
+    Log.CloseAndFlush();
+}
 
 public partial class Program { }
