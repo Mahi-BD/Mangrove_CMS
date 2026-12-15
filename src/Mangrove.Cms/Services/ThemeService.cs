@@ -3,7 +3,11 @@ using Microsoft.AspNetCore.Mvc.Razor;
 
 namespace Mangrove.Cms.Services;
 
-public record ThemeInfo(string Folder, string Name, string Description, string Author, string Version);
+public record ThemeInfo(string Folder, string Name, string Description, string Author, string Version, IReadOnlyList<string> Sites)
+{
+    /// <summary>theme.json may name the websites a theme was made for ("sites": ["client.com"]); no list means everyone.</summary>
+    public bool AvailableTo(string siteKey) => Sites.Count == 0 || Sites.Contains(siteKey, StringComparer.OrdinalIgnoreCase);
+}
 
 /// <summary>
 /// Themes live in /Themes/{Folder}/ with a theme.json and Razor views
@@ -16,6 +20,8 @@ public class ThemeService
 
     public ThemeService(IWebHostEnvironment env) => _env = env;
 
+    public IReadOnlyList<ThemeInfo> ListFor(SiteInfo site) => List().Where(t => t.AvailableTo(site.Key)).ToList();
+
     public IReadOnlyList<ThemeInfo> List()
     {
         var root = Path.Combine(_env.ContentRootPath, "Themes");
@@ -27,6 +33,7 @@ public class ThemeService
             var folder = Path.GetFileName(dir);
             var manifest = Path.Combine(dir, "theme.json");
             string name = folder, desc = "", author = "", version = "";
+            IReadOnlyList<string> sites = Array.Empty<string>();
             if (File.Exists(manifest))
             {
                 try
@@ -37,18 +44,19 @@ public class ThemeService
                     desc = r.TryGetProperty("description", out var d) ? d.GetString() ?? "" : "";
                     author = r.TryGetProperty("author", out var a) ? a.GetString() ?? "" : "";
                     version = r.TryGetProperty("version", out var v) ? v.GetString() ?? "" : "";
+                    if (r.TryGetProperty("sites", out var sl) && sl.ValueKind == JsonValueKind.Array)
+                        sites = sl.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToList();
                 }
                 catch (JsonException) { /* broken manifest: still list the folder */ }
             }
-            list.Add(new ThemeInfo(folder, name, desc, author, version));
+            list.Add(new ThemeInfo(folder, name, desc, author, version, sites));
         }
         return list;
     }
 
-    public bool Exists(string folder) =>
-        !string.IsNullOrWhiteSpace(folder) &&
-        folder.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 &&
-        Directory.Exists(Path.Combine(_env.ContentRootPath, "Themes", folder));
+    /// <summary>The theme's exact folder name, or null when it doesn't exist or isn't offered to this website.</summary>
+    public string? Pick(SiteInfo site, string? folder) =>
+        ListFor(site).FirstOrDefault(t => string.Equals(t.Folder, folder, StringComparison.OrdinalIgnoreCase))?.Folder;
 }
 
 /// <summary>Looks for public views in the active theme first, then the default theme.</summary>

@@ -44,7 +44,7 @@ public sealed class JwtSigningKey
 /// <summary>
 /// Stores the sign-in cookie as a signed JWT (HS256) instead of an opaque Data Protection blob.
 /// The cookie handler keeps doing everything else: sliding expiry, the security-stamp check, sign-out.
-/// The token is signed, not encrypted, so it holds no secrets (sub, name, email, role, security stamp).
+/// The token is signed, not encrypted, so it holds no secrets (sub, name, email, role, security stamp, website).
 /// </summary>
 public sealed class JwtTicketFormat : ISecureDataFormat<AuthenticationTicket>
 {
@@ -62,6 +62,7 @@ public sealed class JwtTicketFormat : ISecureDataFormat<AuthenticationTicket>
         [ClaimTypes.Email] = "email",
         [ClaimTypes.Role] = "role",
         [ClaimsExtensions.StampClaim] = "stamp",
+        [ClaimsExtensions.SiteClaim] = "site",
     };
     private static readonly Dictionary<string, string> Inbound = Outbound.ToDictionary(kv => kv.Value, kv => kv.Key);
 

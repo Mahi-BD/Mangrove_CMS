@@ -29,12 +29,12 @@ public class MediaService
     public static string AcceptList => string.Join(",", Allowed.Keys);
 
     private readonly CmsDbContext _db;
-    private readonly IWebHostEnvironment _env;
+    private readonly CurrentSite _site;
 
-    public MediaService(CmsDbContext db, IWebHostEnvironment env)
+    public MediaService(CmsDbContext db, CurrentSite site)
     {
         _db = db;
-        _env = env;
+        _site = site;
     }
 
     public async Task<(Media? media, string? error)> SaveAsync(IFormFile file, int? userId)
@@ -47,8 +47,8 @@ public class MediaService
             return (null, $"File type '{ext}' is not allowed.");
 
         var now = DateTime.UtcNow;
-        var relDir = Path.Combine("uploads", now.ToString("yyyy"), now.ToString("MM"));
-        var absDir = Path.Combine(_env.WebRootPath, relDir);
+        var relDir = Path.Combine(now.ToString("yyyy"), now.ToString("MM"));
+        var absDir = Path.Combine(_site.Info.UploadsPath, relDir);
         Directory.CreateDirectory(absDir);
 
         var baseName = Slug.From(Path.GetFileNameWithoutExtension(file.FileName), 60);
@@ -61,7 +61,7 @@ public class MediaService
         var media = new Media
         {
             FileName = Path.GetFileName(file.FileName),
-            StoredPath = Path.Combine(relDir, storedName).Replace('\\', '/'),
+            StoredPath = Path.Combine("uploads", relDir, storedName).Replace('\\', '/'),
             ContentType = contentType,
             SizeBytes = file.Length,
             UploadedById = userId,
@@ -74,8 +74,10 @@ public class MediaService
 
     public void DeleteFile(Media media)
     {
-        var abs = Path.GetFullPath(Path.Combine(_env.WebRootPath, media.StoredPath));
-        var uploadsRoot = Path.GetFullPath(Path.Combine(_env.WebRootPath, "uploads")) + Path.DirectorySeparatorChar;
+        const string prefix = "uploads/";
+        if (!media.StoredPath.StartsWith(prefix, StringComparison.Ordinal)) return;
+        var uploadsRoot = Path.GetFullPath(_site.Info.UploadsPath) + Path.DirectorySeparatorChar;
+        var abs = Path.GetFullPath(Path.Combine(uploadsRoot, media.StoredPath[prefix.Length..]));
         if (abs.StartsWith(uploadsRoot, StringComparison.Ordinal) && File.Exists(abs))
             File.Delete(abs);
     }

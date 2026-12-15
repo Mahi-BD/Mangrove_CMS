@@ -610,3 +610,10 @@ tr:hover .row-actions, tr:focus-within .row-actions { visibility: visible; }
 .syslog-row.sev-2 { background: var(--danger-soft); }
 .syslog-row.sev-2 .syslog-level { color: var(--danger); }
 @media (max-width: 700px) { .syslog-row { grid-template-columns: 1fr; } }
+
+/* ---- Super admin: website details ---- */
+.site-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; padding: .6rem 0; border-bottom: 1px solid var(--line); }
+.site-row > div { overflow-wrap: anywhere; }
+.site-row form.inline-field { display: flex; gap: .5rem; align-items: center; flex: 0 1 380px; }
+.site-row form.inline-field .btn { flex: none; }
+.panel code.path { overflow-wrap: anywhere; }

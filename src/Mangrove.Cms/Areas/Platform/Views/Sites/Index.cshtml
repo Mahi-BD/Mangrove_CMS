@@ -1,0 +1,31 @@
+@model List<SiteRow>
+@{ ViewData["Title"] = "Websites"; }
+<div class="page-head">
+    <h1>Websites</h1>
+    <p class="lede">Each website has its own domain, theme, users and database file.</p>
+</div>
+<div class="table-wrap">
+<table class="table">
+    <thead><tr><th>Website</th><th>Domain</th><th>Theme</th><th>Database</th><th>Status</th></tr></thead>
+    <tbody>
+        @foreach (var r in Model)
+        {
+            var s = r.Site;
+            <tr>
+                <td><a class="row-title" href="/platform/sites/edit/@s.Uid">@s.Name</a> @if (s.IsDefault) { <span class="flag">Main</span> }</td>
+                <td>
+                    @if (s.Domains.Count == 0) { <span class="muted">Any domain not used by another website</span> }
+                    @foreach (var d in s.Domains) { <div><a href="//@d" target="_blank" rel="noopener">@d</a></div> }
+                </td>
+                <td>@r.Theme</td>
+                <td><div>@(r.DatabaseBytes == 0 ? "Missing" : Fmt.Size(r.DatabaseBytes))</div><div class="small muted">@(s.IsDefault ? System.IO.Path.GetFileName(s.DatabasePath) : $"sites/{s.Key}/site.db")</div></td>
+                <td>
+                    @if (r.Error != null) { <span class="status status-trash">@r.Error</span> }
+                    else if (s.IsActive) { <span class="status status-published">Online</span> }
+                    else { <span class="status status-draft">Suspended</span> }
+                </td>
+            </tr>
+        }
+    </tbody>
+</table>
+</div>

@@ -36,26 +36,27 @@ public static class SettingKeys
 
 public class SettingsService
 {
-    private const string CacheKey = "mangrove.settings";
+    private readonly string _cacheKey; // one entry per website
     private readonly CmsDbContext _db;
     private readonly IMemoryCache _cache;
 
-    public SettingsService(CmsDbContext db, IMemoryCache cache)
+    public SettingsService(CmsDbContext db, IMemoryCache cache, CurrentSite site)
     {
+        _cacheKey = "mangrove.settings:" + site.Info.Uid;
         _db = db;
         _cache = cache;
     }
 
     public async Task<IReadOnlyDictionary<string, string>> AllAsync()
     {
-        if (_cache.TryGetValue(CacheKey, out IReadOnlyDictionary<string, string>? cached) && cached != null)
+        if (_cache.TryGetValue(_cacheKey, out IReadOnlyDictionary<string, string>? cached) && cached != null)
             return cached;
 
         var stored = await _db.Settings.AsNoTracking().ToDictionaryAsync(s => s.Key, s => s.Value ?? "");
         var merged = new Dictionary<string, string>(SettingKeys.Defaults);
         foreach (var kv in stored) merged[kv.Key] = kv.Value;
 
-        _cache.Set(CacheKey, (IReadOnlyDictionary<string, string>)merged, TimeSpan.FromMinutes(10));
+        _cache.Set(_cacheKey, (IReadOnlyDictionary<string, string>)merged, TimeSpan.FromMinutes(10));
         return merged;
     }
 
@@ -81,7 +82,7 @@ public class SettingsService
             else _db.Settings.Add(new Setting { Key = key, Value = value });
         }
         await _db.SaveChangesAsync();
-        _cache.Remove(CacheKey);
+        _cache.Remove(_cacheKey);
     }
 
     public Task SetAsync(string key, string? value) =>

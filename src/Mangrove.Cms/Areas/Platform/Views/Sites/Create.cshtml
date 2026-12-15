@@ -1,0 +1,43 @@
+@model SiteCreateForm
+@{ ViewData["Title"] = "New website"; var themes = (List<ThemeInfo>)ViewBag.Themes; }
+<div class="page-head"><h1>New website</h1></div>
+<form method="post" asp-antiforgery="true" action="/platform/sites/create" class="narrow-form">
+    <div asp-validation-summary="ModelOnly" class="errors"></div>
+    <div class="form-columns">
+    <section class="panel">
+        <h2>Website</h2>
+        <label asp-for="SiteTitle">Name</label>
+        <input asp-for="SiteTitle" />
+        <span asp-validation-for="SiteTitle" class="field-error"></span>
+        <label asp-for="Tagline">Tagline</label>
+        <input asp-for="Tagline" />
+        <label asp-for="Domain">Domain</label>
+        <input asp-for="Domain" placeholder="example.com" autocomplete="off" />
+        <span asp-validation-for="Domain" class="field-error"></span>
+        <span class="hint">www. works too. You can add more domains later.</span>
+        <label asp-for="Theme">Theme</label>
+        <select asp-for="Theme">
+            @foreach (var t in themes) { <option value="@t.Folder">@t.Name</option> }
+        </select>
+        <span asp-validation-for="Theme" class="field-error"></span>
+    </section>
+    <section class="panel">
+        <h2>Its administrator</h2>
+        <label asp-for="UserName">Username</label>
+        <input asp-for="UserName" autocomplete="off" />
+        <span asp-validation-for="UserName" class="field-error"></span>
+        <label asp-for="Email">Email</label>
+        <input asp-for="Email" autocomplete="off" />
+        <span asp-validation-for="Email" class="field-error"></span>
+        <label asp-for="Password">Password</label>
+        <input asp-for="Password" autocomplete="new-password" />
+        <span asp-validation-for="Password" class="field-error"></span>
+        <span class="hint">At least 8 characters. This account only works on this website.</span>
+        <label class="check" style="margin-top:1rem"><input asp-for="SampleContent" /> Add a sample post, page and menu</label>
+    </section>
+    </div>
+    <div class="actions">
+        <button class="btn primary">Create website</button>
+        <a class="btn quiet" href="/platform">Cancel</a>
+    </div>
+</form>

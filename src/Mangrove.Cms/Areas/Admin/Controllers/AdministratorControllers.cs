@@ -193,10 +193,12 @@ public class SettingsController : AdminController
 public class ThemesController : AdminController
 {
     private readonly ThemeService _themes;
+    private readonly CurrentSite _site;
     private readonly SettingsService _settings;
 
-    public ThemesController(ThemeService themes, SettingsService settings)
+    public ThemesController(ThemeService themes, SettingsService settings, CurrentSite site)
     {
+        _site = site;
         _themes = themes;
         _settings = settings;
     }
@@ -204,13 +206,14 @@ public class ThemesController : AdminController
     public async Task<IActionResult> Index()
     {
         ViewBag.Active = await _settings.GetAsync(SettingKeys.Theme);
-        return View(_themes.List());
+        return View(_themes.ListFor(_site.Info));
     }
 
     [HttpPost]
-    public async Task<IActionResult> Activate(string folder)
+    public async Task<IActionResult> Activate(string? folder)
     {
-        if (!_themes.Exists(folder))
+        folder = _themes.Pick(_site.Info, folder);
+        if (folder == null)
         {
             Flash("Theme not found.", "error");
             return RedirectToAction(nameof(Index));

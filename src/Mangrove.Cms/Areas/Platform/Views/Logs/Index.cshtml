@@ -1,4 +1,4 @@
-@using Mangrove.Cms.Areas.Admin.Controllers
+@using Mangrove.Cms.Areas.Platform.Controllers
 @model List<SystemLogEntry>
 @{
     ViewData["Title"] = "System log";
@@ -9,13 +9,12 @@
     var truncated = (bool)ViewBag.Truncated;
 }
 <div class="page-head">
-    <h1>Logs</h1>
+    <h1>System log</h1>
     @if (selected != null)
     {
-        <div class="head-actions"><a class="btn" href="/admin/logs/download?file=@Uri.EscapeDataString(selected)">Download @selected</a></div>
+        <div class="head-actions"><a class="btn" href="/platform/logs/download?file=@Uri.EscapeDataString(selected)">Download @selected</a></div>
     }
 </div>
-<partial name="_Tabs" model="@("system")" />
 
 @if (files.Count == 0)
 {
@@ -23,7 +22,7 @@
 }
 else
 {
-    <form method="get" action="/admin/logs/system" class="logs-filter">
+    <form method="get" action="/platform/logs" class="logs-filter">
         <label>File
             <select name="file">
                 @foreach (var fi in files)

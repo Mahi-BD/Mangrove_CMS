@@ -1,0 +1,14 @@
+@model PlatformLoginForm
+@{ Layout = "/Views/Shared/_AuthLayout.cshtml"; ViewData["Title"] = "Super admin"; }
+<h1>Super admin</h1>
+<p class="lede">Manage all websites on this server.</p>
+<form method="post" asp-antiforgery="true" action="/platform/account/login">
+    <div asp-validation-summary="ModelOnly" class="errors"></div>
+    <label asp-for="UserName">Username</label>
+    <input asp-for="UserName" autocomplete="username" autofocus />
+    <span asp-validation-for="UserName" class="field-error"></span>
+    <label asp-for="Password">Password</label>
+    <input asp-for="Password" autocomplete="current-password" />
+    <span asp-validation-for="Password" class="field-error"></span>
+    <button type="submit" class="btn primary">Log in</button>
+</form>

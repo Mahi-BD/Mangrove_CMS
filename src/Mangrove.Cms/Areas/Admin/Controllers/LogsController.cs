@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text;
-using System.Text.RegularExpressions;
 using Mangrove.Cms.Data;
 using Mangrove.Cms.Models;
 using Mangrove.Cms.Services;
@@ -10,22 +9,15 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Mangrove.Cms.Areas.Admin.Controllers;
 
-/// <summary>Admin › Logs: the activity (audit) trail from the database and the rolling system log files.</summary>
+/// <summary>Admin › Logs: the activity (audit) trail of this website. The system log covers all websites: see Areas/Platform.</summary>
 [Authorize(Policy = Policies.Admin)]
-public partial class LogsController : AdminController
+public class LogsController : AdminController
 {
     private const int PageSize = 50;
-    private const int TailBytes = 2 * 1024 * 1024;   // the system log viewer reads the last 2 MB of a file
-    private const int MaxEntries = 1000;
 
     private readonly CmsDbContext _db;
-    private readonly LogDirectory _dir;
 
-    public LogsController(CmsDbContext db, LogDirectory dir)
-    {
-        _db = db;
-        _dir = dir;
-    }
+    public LogsController(CmsDbContext db) => _db = db;
 
     public async Task<IActionResult> Index([FromQuery] ActivityFilter f, int page = 1)
     {
@@ -59,42 +51,6 @@ public partial class LogsController : AdminController
             "text/csv", $"activity-{DateTime.UtcNow:yyyyMMdd-HHmm}.csv");
     }
 
-    [HttpGet, ActionName("System")]
-    public IActionResult SystemLog(string? file, string? level, string? q)
-    {
-        var files = ListFiles();
-        var selected = files.FirstOrDefault(x => x.Name == file) ?? files.FirstOrDefault();
-        var entries = new List<SystemLogEntry>();
-        var truncated = false;
-        if (selected != null)
-        {
-            (entries, truncated) = ReadTail(selected.FullName);
-            var min = level switch { "warning" => 1, "error" => 2, _ => 0 };
-            if (min > 0) entries = entries.Where(e => e.Severity >= min).ToList();
-            if (!string.IsNullOrWhiteSpace(q))
-                entries = entries.Where(e => e.Text.Contains(q.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
-            entries.Reverse(); // newest first
-            if (entries.Count > MaxEntries) { entries = entries.Take(MaxEntries).ToList(); truncated = true; }
-        }
-
-        ViewBag.Files = files;
-        ViewBag.Selected = selected?.Name;
-        ViewBag.Level = level;
-        ViewBag.Q = q;
-        ViewBag.Truncated = truncated;
-        return View(entries);
-    }
-
-    [HttpGet]
-    public async Task<IActionResult> Download(string file)
-    {
-        var f = ListFiles().FirstOrDefault(x => x.Name == file);
-        if (f == null) return NotFound();
-        await Activity.InfoAsync("logs.download", f.Name);
-        var stream = new FileStream(f.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        return File(stream, "text/plain", f.Name);
-    }
-
     private IQueryable<ActivityLog> Filter(ActivityFilter f)
     {
         var query = _db.ActivityLogs.AsNoTracking();
@@ -112,43 +68,6 @@ public partial class LogsController : AdminController
         return query;
     }
 
-    private List<FileInfo> ListFiles()
-    {
-        var dir = new DirectoryInfo(_dir.Path);
-        if (!dir.Exists) return new();
-        // Only files the logger writes; nothing else in the folder can be read through this page.
-        return dir.GetFiles("mangrove-*.log")
-            .Where(f => LogFileName().IsMatch(f.Name))
-            .OrderByDescending(f => f.Name, StringComparer.Ordinal)
-            .ToList();
-    }
-
-    private static (List<SystemLogEntry>, bool) ReadTail(string path)
-    {
-        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        var truncated = fs.Length > TailBytes;
-        if (truncated) fs.Seek(-TailBytes, SeekOrigin.End);
-        using var reader = new StreamReader(fs, Encoding.UTF8);
-        if (truncated) reader.ReadLine(); // drop the partial first line
-
-        var entries = new List<SystemLogEntry>();
-        SystemLogEntry? current = null;
-        while (reader.ReadLine() is { } line)
-        {
-            var m = EntryStart().Match(line);
-            if (m.Success)
-            {
-                current = new SystemLogEntry(m.Groups["time"].Value, m.Groups["level"].Value, new StringBuilder(m.Groups["rest"].Value));
-                entries.Add(current);
-            }
-            else if (current != null)
-            {
-                current.Body.Append('\n').Append(line); // exception stack trace or a multi-line message
-            }
-        }
-        return (entries, truncated);
-    }
-
     private static string? Csv(string? v)
     {
         if (string.IsNullOrEmpty(v)) return "";
@@ -156,12 +75,6 @@ public partial class LogsController : AdminController
         if ("=+-@\t\r".Contains(v[0])) v = "'" + v;
         return "\"" + v.Replace("\"", "\"\"") + "\"";
     }
-
-    [GeneratedRegex(@"^mangrove-\d{8}(_\d{3})?\.log$")]
-    private static partial Regex LogFileName();
-
-    [GeneratedRegex(@"^(?<time>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} [+-]\d{2}:\d{2}) \[(?<level>[A-Z]{3})\] (?<rest>.*)$")]
-    private static partial Regex EntryStart();
 }
 
 public class ActivityFilter
@@ -191,11 +104,4 @@ public class ActivityFilter
             From.HasValue ? $"from {From:yyyy-MM-dd}" : null, To.HasValue ? $"to {To:yyyy-MM-dd}" : null,
             !string.IsNullOrWhiteSpace(Q) ? $"search “{Q}”" : null,
         }.Where(x => x != null)) is { Length: > 0 } s ? s : "no filter";
-}
-
-public sealed record SystemLogEntry(string Time, string Level, StringBuilder Body)
-{
-    public string Text => Body.ToString();
-    /// <summary>0 = information or lower, 1 = warning, 2 = error or fatal.</summary>
-    public int Severity => Level switch { "WRN" => 1, "ERR" or "FTL" => 2, _ => 0 };
 }

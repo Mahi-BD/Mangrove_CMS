@@ -1,0 +1,49 @@
+@{
+    var controller = ViewContext.RouteData.Values["controller"]?.ToString();
+    string? Active(string key) => controller == key ? "active" : null;
+    string? Current(string key) => controller == key ? "page" : null;
+    var flash = TempData["Flash"] as string;
+    var flashKind = TempData["FlashKind"] as string ?? "success";
+}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>@ViewData["Title"] | Mangrove super admin</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/css/admin.css" asp-append-version="true" />
+</head>
+<body class="admin">
+    <partial name="~/Areas/Admin/Views/Shared/_Icons.cshtml" />
+    <input type="checkbox" id="nav-toggle" class="nav-toggle" hidden />
+    <aside class="admin-nav">
+        <a class="admin-brand" href="/platform">
+            <img src="/favicon.svg" alt="" width="32" height="32" />
+            <span><strong>Mangrove</strong><span>Super admin</span></span>
+        </a>
+        <a class="btn primary nav-write" href="/platform/sites/create"><svg class="ic"><use href="#i-plus" /></svg> New website</a>
+        <nav aria-label="Super admin">
+            <a class="@Active("Sites")" aria-current="@Current("Sites")" href="/platform"><svg class="ic"><use href="#i-pages" /></svg> Websites</a>
+            <a class="@Active("Logs")" aria-current="@Current("Logs")" href="/platform/logs"><svg class="ic"><use href="#i-logs" /></svg> System log</a>
+            <a class="@Active("Account")" aria-current="@Current("Account")" href="/platform/account/password"><svg class="ic"><use href="#i-settings" /></svg> Password</a>
+        </nav>
+    </aside>
+    <div class="admin-main">
+        <header class="admin-top">
+            <label for="nav-toggle" class="nav-burger btn icon quiet" aria-label="Open menu"><svg class="ic"><use href="#i-burger" /></svg></label>
+            <div class="spacer"></div>
+            <span class="user-chip">@User.Identity?.Name</span>
+            <form method="post" asp-antiforgery="true" action="/platform/account/logout" class="inline">
+                <button type="submit" class="btn sm quiet">Log out</button>
+            </form>
+        </header>
+        <main class="admin-content">
+            @if (!string.IsNullOrEmpty(flash)) { <div class="flash flash-@flashKind" role="status">@flash</div> }
+            @RenderBody()
+        </main>
+    </div>
+    <script src="/js/admin.js" asp-append-version="true"></script>
+</body>
+</html>

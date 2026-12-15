@@ -48,7 +48,20 @@ builder.Host.UseSerilog((ctx, services, lc) => lc
         shared: true,
         outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {SourceContext} {Message:lj}{NewLine}{Exception}"));
 
-builder.Services.AddDbContext<CmsDbContext>(o => o.UseSqlite(connectionString));
+// ---- Websites --------------------------------------------------------------
+// platform.db lists the websites and their domains. Each website has its own database file and uploads folder,
+// chosen per request from the domain name (see Services/Sites.cs).
+var panelHost = builder.Configuration["Mangrove:PanelHost"];
+if (!string.IsNullOrWhiteSpace(panelHost))
+    panelHost = SiteRegistry.NormalizeHost(panelHost) ?? throw new InvalidOperationException("Mangrove:PanelHost is not a valid domain name.");
+builder.Services.AddSingleton(new SitePaths(dataDir, connectionString,
+    Path.Combine(builder.Environment.WebRootPath, "uploads"), string.IsNullOrWhiteSpace(panelHost) ? null : panelHost));
+builder.Services.AddDbContextFactory<PlatformDbContext>(o => o.UseSqlite($"Data Source={Path.Combine(dataDir, "platform.db")}"));
+builder.Services.AddSingleton<SiteRegistry>();
+builder.Services.AddScoped<CurrentSite>();
+builder.Services.AddScoped<SiteInstaller>();
+builder.Services.AddDbContext<CmsDbContext>((sp, o) => o.UseSqlite(
+    EF.IsDesignTime ? "Data Source=design.db" /* "dotnet ef" has no current website */ : sp.GetRequiredService<CurrentSite>().Info.ConnectionString));
 
 // Persist the Data Protection key ring so logins and antiforgery tokens survive restarts.
 builder.Services.AddDataProtection()
@@ -75,10 +88,27 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         o.ExpireTimeSpan = TimeSpan.FromDays(14);
         o.SlidingExpiration = true;
         o.EventsType = typeof(StampValidatingCookieEvents);
+    })
+    // Super admins have their own accounts and their own cookie, sent to /platform only.
+    .AddCookie(PlatformAuth.Scheme, o =>
+    {
+        o.LoginPath = "/platform/account/login";
+        o.AccessDeniedPath = "/platform/account/login";
+        o.Cookie.Name = "mangrove.platform";
+        o.Cookie.Path = "/platform";
+        o.Cookie.HttpOnly = true;
+        o.Cookie.SameSite = SameSiteMode.Lax;
+        o.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+        o.ExpireTimeSpan = TimeSpan.FromHours(12);
+        o.SlidingExpiration = true;
+        o.EventsType = typeof(PlatformCookieEvents);
     });
+builder.Services.AddScoped<PlatformCookieEvents>();
+builder.Services.AddScoped<PlatformAuth>();
 
 builder.Services.AddAuthorization(o =>
 {
+    o.AddPolicy(Policies.SuperAdmin, p => p.AddAuthenticationSchemes(PlatformAuth.Scheme).RequireAuthenticatedUser().RequireRole(PlatformAuth.Role));
     o.AddPolicy(Policies.Admin, p => p.RequireAuthenticatedUser().RequireRole(nameof(UserRole.Administrator)));
     o.AddPolicy(Policies.Editor, p => p.RequireAuthenticatedUser()
         .RequireRole(nameof(UserRole.Administrator), nameof(UserRole.Editor)));
@@ -95,7 +125,7 @@ builder.Services.AddRateLimiter(o =>
         // One audit entry per IP per minute, so a flood can't flood the activity log as well.
         var http = ctx.HttpContext;
         var cache = http.RequestServices.GetRequiredService<IMemoryCache>();
-        var key = "ratelimit-logged:" + http.Connection.RemoteIpAddress;
+        var key = "ratelimit-logged:" + http.Request.Host.Host + ":" + http.Connection.RemoteIpAddress;
         if (cache.TryGetValue(key, out object? _logged)) return;
         cache.Set(key, true, TimeSpan.FromMinutes(1));
         await http.RequestServices.GetRequiredService<ActivityLogService>()
@@ -151,12 +181,8 @@ builder.Services.Configure<ForwardedHeadersOptions>(o =>
 var app = builder.Build();
 
 // ---- Database: apply migrations on start ----------------------------------
-using (var scope = app.Services.CreateScope())
-{
-    var db = scope.ServiceProvider.GetRequiredService<CmsDbContext>();
-    db.Database.Migrate();
-    db.Database.ExecuteSql($"PRAGMA journal_mode=WAL;");
-}
+var sites = app.Services.GetRequiredService<SiteRegistry>();
+await sites.StartAsync();
 
 app.UseForwardedHeaders();
 if (!app.Environment.IsDevelopment())
@@ -174,12 +200,38 @@ app.Use(async (ctx, next) =>
     await next();
 });
 
-app.UseStaticFiles();
+// Which website is this? Decided by the domain, before anything reads content or files.
+app.Use(async (ctx, next) =>
+{
+    var current = ctx.RequestServices.GetRequiredService<CurrentSite>();
+    if (!current.IsSet) // already set when the error page re-runs the pipeline
+    {
+        var host = ctx.Request.Host.Host;
+        var site = sites.Resolve(host);
+        if (site == null || !site.IsActive || sites.IsBroken(site))
+        {
+            ctx.Response.StatusCode = site == null ? StatusCodes.Status404NotFound : StatusCodes.Status503ServiceUnavailable;
+            ctx.Response.Headers.CacheControl = "no-store";
+            await ctx.Response.WriteAsync(site == null ? "There is no website at this address." : "This website is not available right now.");
+            return;
+        }
+        current.Set(site);
+        current.IsPanelHost = sites.IsPanelHost(host, site);
+    }
+    await next();
+});
+
+// Uploads come from the website's own folder; css, fonts and theme files are shared.
+app.Map("/uploads", uploads => uploads.UseStaticFiles(new StaticFileOptions
+{
+    FileProvider = new SiteUploadsFileProvider(app.Services.GetRequiredService<IHttpContextAccessor>()),
+}));
+app.UseStaticFiles(new StaticFileOptions { FileProvider = new SharedAssetsFileProvider(app.Environment.WebRootFileProvider) });
 
 // One line per request in the system log (static files are served above and not logged).
 app.UseSerilogRequestLogging(o =>
 {
-    o.MessageTemplate = "HTTP {RequestMethod} {RequestPath} → {StatusCode} in {Elapsed:0} ms ({User}, {ClientIp})";
+    o.MessageTemplate = "HTTP {RequestMethod} {Host}{RequestPath} → {StatusCode} in {Elapsed:0} ms ({User}, {ClientIp})";
     o.GetLevel = (http, _, ex) =>
         // The error page re-runs the pipeline for a request that was already logged; skip the duplicate.
         http.Features.Get<Microsoft.AspNetCore.Diagnostics.IStatusCodeReExecuteFeature>() != null
@@ -189,6 +241,7 @@ app.UseSerilogRequestLogging(o =>
         : LogEventLevel.Information;
     o.EnrichDiagnosticContext = (diag, http) =>
     {
+        diag.Set("Host", http.Request.Host.Host);
         diag.Set("User", http.User.Identity?.IsAuthenticated == true ? http.User.Identity.Name ?? "?" : "anonymous");
         diag.Set("ClientIp", http.Connection.RemoteIpAddress?.ToString() ?? "?");
         diag.Set("UserAgent", http.Request.Headers.UserAgent.ToString());
@@ -225,12 +278,14 @@ app.Use(async (ctx, next) =>
     await next();
 });
 
+app.MapAreaControllerRoute("platform", "Platform", "platform/{controller=Sites}/{action=Index}/{id?}",
+    defaults: null, constraints: new { controller = new PanelHostConstraint() });
 app.MapAreaControllerRoute("admin", "Admin", "admin/{controller=Dashboard}/{action=Index}/{id?}");
 app.MapControllers(); // attribute-routed public site, account and setup
 
 try
 {
-    app.Run();
+    await app.RunAsync();
 }
 catch (Exception ex) when (ex is not HostAbortedException)
 {

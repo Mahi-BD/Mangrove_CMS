@@ -18,12 +18,13 @@ It's a single, self-contained app: no database server to install, no Node build 
 | **Taxonomies** | Categories (hierarchical) and tags, each with an archive page |
 | **Media library** | Upload, search, alt text and captions. File types are allow-listed, and SVG/HTML uploads are blocked |
 | **Comments** | Threaded replies, a moderation queue (approve, spam, trash), a honeypot and rate limiting |
+| **Many websites** | One installation runs any number of websites. Each has its own domain(s), theme, users, uploads and **its own SQLite file**. A super admin panel creates, suspends and removes them |
 | **Users & roles** | Administrator, Editor, Author, Subscriber. Optional public registration |
 | **Themes** | Razor themes with fallback: a theme overrides only the views it needs. Ships with *Mangrove* (magazine layout, Literata) and *Minimal* (single column) |
 | **Menus** | WordPress-style menu builder for the main and footer menus: add pages, posts, categories, tags or custom links, drag to reorder and drop into another item to nest (SortableJS, three levels, shown as dropdowns), keyboard move buttons; links follow pages when their address changes |
 | **SEO** | Clean `/slug` URLs (Unicode-friendly, e.g. Bangla), RSS feed (`/feed`), `sitemap.xml`, `robots.txt`, canonical and Open Graph tags |
 | **Security** | PBKDF2 password hashing, JWT (HS256) session cookie (HttpOnly), antiforgery on every POST, sanitized HTML output, login rate limiting, and sessions revoked on password or role change |
-| **Logs** | *Activity* log (sign-ins, failed sign-ins, rate-limit blocks, user/role changes, publishing, deletes, uploads, settings) with filters and CSV export, and a *System* log viewer for the daily rolling log files (Admin › Logs, administrators only) |
+| **Logs** | *Activity* log (sign-ins, failed sign-ins, rate-limit blocks, user/role changes, publishing, deletes, uploads, settings) with filters and CSV export, and a *System* log viewer for the daily rolling log files (super admins only) |
 | **Setup** | First-run wizard creates the admin account and optional sample content |
 
 ## Design
@@ -61,16 +62,29 @@ locations, and keep them when you upgrade:**
 
 | Path | Contents |
 |---|---|
-| `App_Data/` | `mangrove.db` (all content, settings and the activity log), `jwt-signing.key` (signs login tokens), `keys/` (antiforgery keys) and `logs/` (system log files) |
-| `wwwroot/uploads/` | Uploaded media |
+| `App_Data/` | `mangrove.db` (content, settings and activity log of the main website), `sites/<domain>/` (`site.db` and `uploads/` of every other website), `platform.db` (list of websites, domains, super admins), `jwt-signing.key` (signs login tokens), `keys/` (antiforgery keys) and `logs/` (system log files) |
+| `wwwroot/uploads/` | Uploaded media of the main website |
 
 The data folder can be moved with the `Mangrove__DataDirectory` environment variable (or `Mangrove:DataDirectory`
 in `appsettings.json`). Database migrations apply automatically on start.
 
+### Many websites
+
+1. Log in to the main website as an administrator and open **/platform**. The first visit creates the super admin, an account separate from every website's users.
+2. Open the main website's entry and add its own domain(s), starting with the one you are using. Until it has one, the main website answers every unknown domain; afterwards unknown domains get a 404.
+3. **New website** asks for a name, domain, theme and administrator, then creates `App_Data/sites/<domain>/site.db`.
+4. Point the domain's DNS at the server and add it to your reverse proxy with an HTTPS certificate. The proxy must pass the original host name (nginx: `proxy_set_header Host $host;`).
+
+Logins, settings, uploads and activity logs are never shared between websites. The system log covers all of them, so only super admins can see it.
+Removing a website moves its folder to `App_Data/removed-sites/`; nothing is deleted.
+
+The panel is available on the main website's domains only. Set `Mangrove__PanelHost=panel.example.com` to give it a domain of its own.
+If the super admin password is lost, delete the row from `Admins` in `platform.db` and open `/platform` again as an administrator of the main website.
+
 ### Sessions (JWT)
 
 Signing in sets the `mangrove.session` cookie (HttpOnly, SameSite=Lax), which holds a JWT signed with HS256.
-The token is signed, not encrypted: it carries the user id, name, email, role and a security stamp, never a password.
+The token is signed, not encrypted: it carries the user id, name, email, role, website and a security stamp, never a password. A session only works on the website that issued it.
 It lasts 14 days with sliding renewal, and every 5 minutes it is checked against the database, so a password change,
 role change, deactivation or deletion signs the user out. The key is created at first start in `App_Data/jwt-signing.key`;
 to share it across several servers set `Mangrove__Jwt__SigningKey` to a base64 key of at least 32 bytes
@@ -94,7 +108,8 @@ The same output goes to the console, so `journalctl -u <service>` and `docker lo
 | Subscriber | Edit their own profile, comment |
 | Author | Write, publish and trash **their own** posts, upload media |
 | Editor | Manage all posts, pages, categories, tags, comments and menus |
-| Administrator | Everything, plus users, settings and themes |
+| Administrator | Everything on their own website, including users, settings and themes |
+| Super admin | Manages the websites themselves at `/platform`. Not a user of any website |
 
 ## Themes
 
@@ -115,11 +130,15 @@ Activate a theme from **Admin → Themes**. Views are looked up in the active th
 A theme can also override account pages (`Themes/<Name>/Account/Login.cshtml`) and the menu
 (`Themes/<Name>/Components/Menu/Default.cshtml`).
 
+To reserve a theme for one website, name it in `theme.json`: `"sites": ["client.com"]` (the website's folder name under `App_Data/sites`, or `default`).
+Other websites don't see it. Themes are compiled into the app, so a new theme needs a new build.
+
 ## Project layout
 
 ```
 src/Mangrove.Cms/
 ├── Areas/Admin/      dashboard controllers + views
+├── Areas/Platform/   super admin panel (websites, domains, system log)
 ├── Controllers/      public site, account, setup wizard
 ├── Data/             EF Core DbContext + migrations
 ├── Models/           entities + view models

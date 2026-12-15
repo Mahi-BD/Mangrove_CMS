@@ -13,11 +13,13 @@ public static class Policies
     public const string Admin = "Admin";   // Administrator
     public const string Editor = "Editor"; // Editor+
     public const string Author = "Author"; // Author+ (can enter the dashboard)
+    public const string SuperAdmin = "SuperAdmin"; // manages the websites; see PlatformAuth
 }
 
 public static class ClaimsExtensions
 {
     public const string StampClaim = "mangrove:stamp";
+    public const string SiteClaim = "mangrove:site";
 
     public static int? UserId(this ClaimsPrincipal user) =>
         int.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
@@ -67,7 +69,7 @@ public class AuthService
         return user;
     }
 
-    public static ClaimsPrincipal BuildPrincipal(User user)
+    public static ClaimsPrincipal BuildPrincipal(User user, SiteInfo site)
     {
         var claims = new List<Claim>
         {
@@ -77,6 +79,7 @@ public class AuthService
             new(ClaimTypes.Email, user.Email),
             new(ClaimTypes.Role, user.Role.ToString()),
             new(StampClaimType, user.SecurityStamp),
+            new(ClaimsExtensions.SiteClaim, site.Uid.ToString("N")),
         };
         return new ClaimsPrincipal(new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme));
     }
@@ -84,7 +87,7 @@ public class AuthService
     private const string StampClaimType = ClaimsExtensions.StampClaim;
 
     public static Task SignInAsync(HttpContext http, User user, bool remember) =>
-        http.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, BuildPrincipal(user),
+        http.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, BuildPrincipal(user, http.RequestServices.GetRequiredService<CurrentSite>().Info),
             new AuthenticationProperties { IsPersistent = remember });
 }
 
@@ -97,6 +100,15 @@ public class StampValidatingCookieEvents : CookieAuthenticationEvents
 
     public override async Task ValidatePrincipal(CookieValidatePrincipalContext context)
     {
+        // Every website has a user number 1. A session is only good on the website that issued it,
+        // and this is checked on every request, before the interval below.
+        var site = context.HttpContext.RequestServices.GetRequiredService<CurrentSite>().Info;
+        if (context.Principal?.FindFirstValue(ClaimsExtensions.SiteClaim) != site.Uid.ToString("N"))
+        {
+            context.RejectPrincipal();
+            return;
+        }
+
         var props = context.Properties;
         if (props.Items.TryGetValue(CheckedKey, out var last) &&
             DateTimeOffset.TryParse(last, out var when) && DateTimeOffset.UtcNow - when < Interval)
@@ -116,7 +128,7 @@ public class StampValidatingCookieEvents : CookieAuthenticationEvents
 
         if (user.Role.ToString() != context.Principal!.FindFirstValue(ClaimTypes.Role) ||
             user.DisplayName != context.Principal!.FindFirstValue(ClaimTypes.GivenName))
-            context.ReplacePrincipal(AuthService.BuildPrincipal(user));
+            context.ReplacePrincipal(AuthService.BuildPrincipal(user, site));
 
         props.Items[CheckedKey] = DateTimeOffset.UtcNow.ToString("O");
         context.ShouldRenew = true;

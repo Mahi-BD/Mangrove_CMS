@@ -14,10 +14,12 @@ public class ActivityLogService
     private readonly DbContextOptions<CmsDbContext> _options;
     private readonly IHttpContextAccessor _http;
     private readonly ILogger<ActivityLogService> _log;
+    private readonly CurrentSite _site;
 
-    public ActivityLogService(DbContextOptions<CmsDbContext> options, IHttpContextAccessor http, ILogger<ActivityLogService> log)
+    public ActivityLogService(DbContextOptions<CmsDbContext> options, IHttpContextAccessor http, ILogger<ActivityLogService> log, CurrentSite site)
     {
         _options = options;
+        _site = site;
         _http = http;
         _log = log;
     }
@@ -55,8 +57,8 @@ public class ActivityLogService
             ActivityLevel.Warning => LogLevel.Warning,
             _ => LogLevel.Information,
         };
-        _log.Log(logLevel, "Activity {Action} by {User} on {Target} from {Ip}: {Details}",
-            entry.Action, entry.UserName ?? "anonymous", entry.Target, entry.Ip, entry.Details);
+        _log.Log(logLevel, "[{Site}] Activity {Action} by {User} on {Target} from {Ip}: {Details}",
+            _site.Info.Key, entry.Action, entry.UserName ?? "anonymous", entry.Target, entry.Ip, entry.Details);
 
         try
         {
@@ -77,13 +79,13 @@ public class ActivityLogService
 /// <summary>Deletes activity entries older than Mangrove:Logging:ActivityRetainDays (default 365; 0 = keep forever), once a day.</summary>
 public class ActivityLogCleanup : BackgroundService
 {
-    private readonly IServiceScopeFactory _scopes;
+    private readonly SiteRegistry _sites;
     private readonly IConfiguration _config;
     private readonly ILogger<ActivityLogCleanup> _log;
 
-    public ActivityLogCleanup(IServiceScopeFactory scopes, IConfiguration config, ILogger<ActivityLogCleanup> log)
+    public ActivityLogCleanup(SiteRegistry sites, IConfiguration config, ILogger<ActivityLogCleanup> log)
     {
-        _scopes = scopes;
+        _sites = sites;
         _config = config;
         _log = log;
     }
@@ -97,17 +99,18 @@ public class ActivityLogCleanup : BackgroundService
         {
             var days = _config.GetValue("Mangrove:Logging:ActivityRetainDays", 365);
             if (days > 0)
+            foreach (var site in _sites.All.Where(s => !_sites.IsBroken(s)))
             {
                 try
                 {
-                    using var scope = _scopes.CreateScope();
+                    await using var scope = _sites.CreateScope(site);
                     var db = scope.ServiceProvider.GetRequiredService<CmsDbContext>();
                     var cutoff = DateTime.UtcNow.AddDays(-days);
                     var removed = await db.ActivityLogs.Where(a => a.At < cutoff).ExecuteDeleteAsync(stoppingToken);
-                    if (removed > 0) _log.LogInformation("Removed {Count} activity log entries older than {Days} days", removed, days);
+                    if (removed > 0) _log.LogInformation("Removed {Count} activity log entries older than {Days} days from {Site}", removed, days, site.Key);
                 }
                 catch (OperationCanceledException) { return; }
-                catch (Exception ex) { _log.LogError(ex, "Activity log cleanup failed"); }
+                catch (Exception ex) { _log.LogError(ex, "Activity log cleanup failed for {Site}", site.Key); }
             }
 
             try { await Task.Delay(TimeSpan.FromDays(1), stoppingToken); }
@@ -116,5 +119,5 @@ public class ActivityLogCleanup : BackgroundService
     }
 }
 
-/// <summary>Where the rolling system log files are written (App_Data/logs).</summary>
+/// <summary>Where the rolling system log files are written (App_Data/logs). They cover every website, so only super admins see them.</summary>
 public sealed record LogDirectory(string Path);

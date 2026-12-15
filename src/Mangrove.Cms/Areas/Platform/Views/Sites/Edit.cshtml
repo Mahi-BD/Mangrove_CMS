@@ -1,0 +1,104 @@
+@model SiteDetailsViewModel
+@{
+    var s = Model.Site;
+    ViewData["Title"] = s.Name;
+    var broken = (bool)ViewBag.Broken;
+}
+<div class="page-head">
+    <h1>@s.Name</h1>
+    @if (s.Domains.Count > 0 && s.IsActive)
+    {
+        <div class="head-actions">
+            <a class="btn" href="//@s.Domains[0]" target="_blank" rel="noopener">Visit site</a>
+            <a class="btn" href="//@s.Domains[0]/admin" target="_blank" rel="noopener">Open its admin</a>
+        </div>
+    }
+</div>
+@if (broken) { <div class="flash flash-error" role="alert">This website's database could not be opened when the app started, so the website is offline. The system log has the reason. Fix the file and restart the app.</div> }
+<div class="form-columns">
+    <section class="panel">
+        <h2>Name</h2>
+        <form method="post" asp-antiforgery="true" action="/platform/sites/rename/@s.Uid">
+            <label for="name">Name in this list</label>
+            <input id="name" name="name" value="@s.Name" maxlength="200" required />
+            <span class="hint">The public title is set in the website's own settings.</span>
+            <div class="actions"><button class="btn">Save name</button></div>
+        </form>
+    </section>
+    @if (!broken)
+    {
+        <section class="panel">
+            <h2>Theme</h2>
+            <form method="post" asp-antiforgery="true" action="/platform/sites/theme/@s.Uid">
+                <label for="folder">Theme of this website</label>
+                <select id="folder" name="folder">
+                    @foreach (var t in Model.Themes)
+                    {
+                        <option value="@t.Folder" selected="@string.Equals(t.Folder, Model.Theme, StringComparison.OrdinalIgnoreCase)">@t.Name</option>
+                    }
+                </select>
+                <div class="actions"><button class="btn">Change theme</button></div>
+            </form>
+        </section>
+    }
+</div>
+<section class="panel">
+    <h2>Domains</h2>
+    @if (s.Domains.Count == 0) { <p class="muted">No domain yet, so it answers every domain that no other website uses. Adding the first one ends that.</p> }
+    else
+    {
+                @foreach (var d in s.Domains)
+        {
+            <div class="site-row">
+                <div>@d</div>
+                                    <form method="post" asp-antiforgery="true" action="/platform/sites/removedomain/@s.Uid" class="inline" data-confirm="Remove @d from this website?">
+                        <input type="hidden" name="domain" value="@d" /><button class="linklike danger">Remove</button>
+                    </form>
+            </div>
+        }
+    }
+    <form method="post" asp-antiforgery="true" action="/platform/sites/adddomain/@s.Uid">
+        <label for="domain">Add a domain</label>
+        <input id="domain" name="domain" placeholder="example.com" required autocomplete="off" />
+        <span class="hint">The domain's DNS and HTTPS certificate must also point at this server.</span>
+        <div class="actions"><button class="btn">Add domain</button></div>
+    </form>
+</section>
+@if (!broken)
+{
+    <section class="panel">
+        <h2>Administrators</h2>
+                @foreach (var u in Model.Administrators)
+        {
+            <div class="site-row">
+                <div>@u.UserName @if (!u.IsActive) { <span class="flag">Disabled</span> }<div class="small muted">@u.Email</div></div>
+                    <form method="post" asp-antiforgery="true" action="/platform/sites/resetpassword/@s.Uid" class="inline-field" data-confirm="Set a new password for @u.UserName? They will be signed out.">
+                        <input type="hidden" name="user" value="@u.Uid" />
+                        <input type="password" name="password" minlength="8" required autocomplete="new-password" placeholder="New password" aria-label="New password for @u.UserName" />
+                        <button class="btn sm">Set password</button>
+                    </form>
+            </div>
+        }
+    </section>
+}
+<section class="panel">
+    <h2>Files</h2>
+    <p>Database: <code class="path">@s.DatabasePath</code></p>
+    <p>Uploads: <code class="path">@s.UploadsPath</code></p>
+</section>
+@if (!s.IsDefault)
+{
+    <section class="panel">
+        <h2>@(s.IsActive ? "Suspend or remove" : "Resume or remove")</h2>
+        <form method="post" asp-antiforgery="true" action="/platform/sites/setactive/@s.Uid">
+            <input type="hidden" name="active" value="@(s.IsActive ? "false" : "true")" />
+            <button class="btn">@(s.IsActive ? "Suspend website" : "Put back online")</button>
+        </form>
+        <form method="post" asp-antiforgery="true" action="/platform/sites/remove/@s.Uid" style="margin-top:1.5rem">
+            <label for="confirm">To remove it, type <code>@s.Key</code></label>
+            <input id="confirm" name="confirm" autocomplete="off" required />
+            <span class="hint">The database and uploads are moved to removed-sites, not deleted.</span>
+            <div class="actions"><button class="btn danger">Remove website</button></div>
+        </form>
+    </section>
+}

@@ -1,0 +1,18 @@
+@model PlatformAdminForm
+@{ Layout = "/Views/Shared/_AuthLayout.cshtml"; ViewData["Title"] = "Create the super admin"; }
+<h1>Create the super admin</h1>
+<p class="lede">This account manages all websites on this server. It is separate from your account on this website.</p>
+<form method="post" asp-antiforgery="true" action="/platform/start">
+    <div asp-validation-summary="ModelOnly" class="errors"></div>
+    <label asp-for="UserName">Username</label>
+    <input asp-for="UserName" autocomplete="off" />
+    <span asp-validation-for="UserName" class="field-error"></span>
+    <label asp-for="Password">Password</label>
+    <input asp-for="Password" autocomplete="new-password" />
+    <span asp-validation-for="Password" class="field-error"></span>
+    <span class="hint">At least 10 characters.</span>
+    <label asp-for="ConfirmPassword">Confirm password</label>
+    <input asp-for="ConfirmPassword" autocomplete="new-password" />
+    <span asp-validation-for="ConfirmPassword" class="field-error"></span>
+    <button type="submit" class="btn primary">Create super admin</button>
+</form>

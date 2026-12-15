@@ -201,7 +201,7 @@ public class Media
     [Required, MaxLength(260)]
     public string FileName { get; set; } = "";
 
-    /// <summary>Path under wwwroot, e.g. "uploads/2026/11/abc.jpg".</summary>
+    /// <summary>Public path, e.g. "uploads/2026/11/abc.jpg". The file is in the website's own uploads folder.</summary>
     [Required, MaxLength(400)]
     public string StoredPath { get; set; } = "";
 
